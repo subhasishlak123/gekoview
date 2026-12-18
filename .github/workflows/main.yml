@@ -1,0 +1,36 @@
+name: Build Gecko APK
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir -p gecko && unzip -o gecko.zip -d gecko
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Pick GeckoView version
+        run: |
+          # 160.x is the version this code was written against; fall back to the newest if it is gone
+          PIN=160.0.20261011081412
+          BASE=https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a
+          if curl -fsI "$BASE/$PIN/geckoview-arm64-v8a-$PIN.pom" >/dev/null; then V=$PIN
+          else V=$(curl -fsS "$BASE/maven-metadata.xml" | grep -oP '(?<=<release>)[^<]+' | head -1); fi
+          echo "GeckoView $V"
+          echo "GV=$V" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: gecko
+        env:
+          KEY: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.p12"
+            export KEYSTORE_FILE="$RUNNER_TEMP/key.p12"
+          fi
+          gradle -PgeckoVersion="$GV" assembleRelease
+      - uses: actions/upload-artifact@v4
+        with: { name: FillVideoGecko, path: gecko/app/build/outputs/apk/release/*.apk }
